@@ -1,8 +1,0 @@
-# Add project-specific files or folders here to exclude them from template sync.
-README.md
-LICENSE
-.devcontainer/devcontainer.json
-.vscode/launch.json
-.gitignore
-sw/CMakeLists.txt
-CMakePresets.json

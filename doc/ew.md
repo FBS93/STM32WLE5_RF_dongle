@@ -13,7 +13,6 @@ EW includes:
 - Containerized KiCad workflow. See [kicad_workflow.md](development_methodology/hardware_domain/resources/kicad_workflow.md).
 - Technical notes related to embedded systems. See [technical_notes](technical_notes/) folder.
 - VS Code workflow. See [vscode_workflow.md](resources/vscode_workflow.md).
-- Template repository synchronization support. See [template_sync.md](resources/template_sync.md).
 - Third-party repository synchronization support. See [third_party_sync_workflow.md](resources/third_party_sync_workflow.md).
 
 All user-configurable settings of the template are exposed through environment variables defined in the [devcontainer.json](../.devcontainer/devcontainer.json) file.

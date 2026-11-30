@@ -1,12 +1,5 @@
 {
   "repositories": {
-    "actions-template-sync": {
-      "published_at": "2026-09-06T20:45:31Z",
-      "resolved_commit": "6e1d0089686f8940604fc15baae62367bf6ee860",
-      "resolved_release": "v2.6.0",
-      "source": "release",
-      "tarball_url": "https://api.github.com/repos/AndreasAugustin/actions-template-sync/tarball/v2.6.0"
-    },
     "aflplusplus": {
       "published_at": "2026-09-02T09:41:42Z",
       "resolved_commit": "dbaf11913c1b2702dee5b4d3dcfffd52f1defe50",
