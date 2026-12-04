@@ -7,9 +7,13 @@
       "generator": "Unix Makefiles",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
-        "ECF_TEST": "ON",
-        "U_TEST": "ON",
-        "I_TEST": "ON",
+        "ECF_TEST_UTILITIES": "OFF",
+        "ECF_TEST": "OFF",
+        "SW_U_TEST": "OFF",
+        "SW_I_TEST": "OFF",
+        "SYS_I_TEST": "OFF",
+        "QF_TEST": "OFF",
+        "EDF_EXAMPLE_FUZZ": "OFF",
         "EW_ENABLE_CLANG_TIDY": "OFF",
         "CMAKE_C_FLAGS": "-Wall -Wextra -Wconversion -Werror",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
@@ -61,9 +65,6 @@
         "CMAKE_C_FLAGS": "",
         "CMAKE_C_FLAGS_DEBUG": "-O0 -g3",
         "EDF_EXAMPLE_FUZZ": "ON",
-        "ECF_TEST": "OFF",
-        "U_TEST": "OFF",
-        "I_TEST": "OFF",
         "EBF_CORE": "EBF_CORE_OS",
         "EBF_PORT": "EBF_PORT_POSIX_NON_PREEMPTIVE_FUZZ"
       }
@@ -79,61 +80,13 @@
         "CMAKE_C_FLAGS_DEBUG": "-O0 -g3 -fprofile-instr-generate -fcoverage-mapping",
         "CMAKE_EXE_LINKER_FLAGS": "-fprofile-instr-generate -fcoverage-mapping",
         "EDF_EXAMPLE_FUZZ": "ON",
-        "ECF_TEST": "OFF",
-        "U_TEST": "OFF",
-        "I_TEST": "OFF",
         "EBF_CORE": "EBF_CORE_OS",
         "EBF_PORT": "EBF_PORT_POSIX_NON_PREEMPTIVE_FUZZ"
       }
     },
     {
-      "name": "target_stm32f103c8tx",
-      "displayName": "Target STM32F103C8Tx (release)",
-      "inherits": "base",
-      "toolchainFile": "tools/cmake/toolchains/arm_gcc.cmake",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_C_FLAGS_RELEASE": "-O2 -g2",
-        "EBF_CORE": "EBF_CORE_BAREMETAL",
-        "EBF_PORT": "EBF_PORT_ARM_CORTEX_M_PREEMPTIVE",
-        "ECF_TARGET_PLATFORM": "stm32f103c8tx",
-        "U_TEST": "OFF",
-        "I_TEST": "OFF"
-      }
-    },
-    {
-      "name": "target_stm32f103c8tx_debug",
-      "displayName": "Target STM32F103C8Tx (debug)",
-      "inherits": "base",
-      "toolchainFile": "tools/cmake/toolchains/arm_gcc.cmake",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_FLAGS_DEBUG": "-O0 -g3",
-        "EBF_CORE": "EBF_CORE_BAREMETAL",
-        "EBF_PORT": "EBF_PORT_ARM_CORTEX_M_PREEMPTIVE",
-        "ECF_TARGET_PLATFORM": "stm32f103c8tx",
-        "U_TEST": "OFF",
-        "I_TEST": "OFF"
-      }
-    },
-    {
-      "name": "target_stm32f103c8tx_hard_debug",
-      "displayName": "Target STM32F103C8Tx (hard debug)",
-      "inherits": "base",
-      "toolchainFile": "tools/cmake/toolchains/arm_gcc.cmake",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_FLAGS_DEBUG": "-O0 -g3 -save-temps=obj -P",
-        "EBF_CORE": "EBF_CORE_BAREMETAL",
-        "EBF_PORT": "EBF_PORT_ARM_CORTEX_M_PREEMPTIVE",
-        "ECF_TARGET_PLATFORM": "stm32f103c8tx",
-        "U_TEST": "OFF",
-        "I_TEST": "OFF"
-      }
-    },
-    {
-      "name": "target_stm32wle5c8u6",
-      "displayName": "Target STM32WLE5C8U6 (release)",
+      "name": "target",
+      "displayName": "Target (release)",
       "inherits": "base",
       "toolchainFile": "tools/cmake/toolchains/arm_gcc.cmake",
       "cacheVariables": {
@@ -145,8 +98,8 @@
       }
     },
     {
-      "name": "target_stm32wle5c8u6_debug",
-      "displayName": "Target STM32WLE5C8U6 (debug)",
+      "name": "target_debug",
+      "displayName": "Target (debug)",
       "inherits": "base",
       "toolchainFile": "tools/cmake/toolchains/arm_gcc.cmake",
       "cacheVariables": {
@@ -158,8 +111,8 @@
       }
     },
     {
-      "name": "target_stm32wle5c8u6_hard_debug",
-      "displayName": "Target STM32WLE5C8U6 (hard debug)",
+      "name": "target_hard_debug",
+      "displayName": "Target (hard debug)",
       "inherits": "base",
       "toolchainFile": "tools/cmake/toolchains/arm_gcc.cmake",
       "cacheVariables": {
@@ -168,6 +121,60 @@
         "EBF_CORE": "EBF_CORE_BAREMETAL",
         "EBF_PORT": "EBF_PORT_ARM_CORTEX_M_PREEMPTIVE",
         "ECF_TARGET_PLATFORM": "stm32wle5c8u6_platform"
+      }
+    },
+    {
+      "name": "host_sw_u_test",
+      "displayName": "Host software unit tests (release)",
+      "inherits": "host",
+      "cacheVariables": {
+        "ECF_TEST_UTILITIES": "ON",
+        "SW_U_TEST": "ON"
+      }
+    },
+    {
+      "name": "target_sw_u_test",
+      "displayName": "Target software unit tests (release)",
+      "inherits": "target",
+      "cacheVariables": {
+        "ECF_TEST_UTILITIES": "ON",
+        "SW_U_TEST": "ON"
+      }
+    },
+    {
+      "name": "host_sw_i_test",
+      "displayName": "Host software integration tests (release)",
+      "inherits": "host",
+      "cacheVariables": {
+        "ECF_TEST_UTILITIES": "ON",
+        "SW_I_TEST": "ON"
+      }
+    },
+    {
+      "name": "target_sw_i_test",
+      "displayName": "Target software integration tests (release)",
+      "inherits": "target",
+      "cacheVariables": {
+        "ECF_TEST_UTILITIES": "ON",
+        "SW_I_TEST": "ON"
+      }
+    },
+    {
+      "name": "sys_i_test",
+      "displayName": "System integration tests (target release)",
+      "inherits": "target",
+      "cacheVariables": {
+        "ECF_TEST_UTILITIES": "ON",
+        "SYS_I_TEST": "ON"
+      }
+    },
+    {
+      "name": "qf_test",
+      "displayName": "Qualification tests (target release)",
+      "inherits": "target",
+      "cacheVariables": {
+        "ECF_TEST_UTILITIES": "ON",
+        "QF_TEST": "ON"
       }
     }
   ]

@@ -24,12 +24,14 @@
     "AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES": "1", // Allow AFL++ fuzzing in the devcontainer when the host core_pattern cannot be reconfigured.
     "FUZZ_TIMEOUT_MS": "1000", // Shared timeout budget (milliseconds) used by fuzzing and fuzz-coverage replay.
     "CI_BRANCHES": "main", // Exact remote branch names, separated by spaces, that trigger CI on pre-push.
-    "CI_PRESETS": "host target_stm32wle5c8u6", // CMake presets, separated by spaces, applied in CI pipelines.
+    "CI_PRESETS": "host host_sw_u_test host_sw_i_test target", // CMake presets, separated by spaces, applied in CI pipelines.
     "DOCGEN_OUTPUT": "${containerWorkspaceFolder}/build/docgen", // Directory where Docgen output is generated.
     "RELEASE_REMOTE": "origin", // Git remote used by release operations.
     "KICAD_CONFIG_HOME": "/kicad-runtime/config", // Persistent KiCad config root stored in the devcontainer volume.
     "KICAD_DOCUMENTS_HOME": "/kicad-runtime/documents", // Persistent KiCad documents root stored in the devcontainer volume.
-    "KICAD10_3RD_PARTY": "${containerWorkspaceFolder}/tools/kicad_state/3rdparty" // Project-local KiCad third party content tracked in the
+    "KICAD10_3RD_PARTY": "${containerWorkspaceFolder}/tools/kicad_state/3rdparty", // Project-local KiCad third-party content.
+    "RF_DONGLE_A": "/dev/serial/by-id/usb-FTDI_FT230X_Basic_UART_D30G5499-if00-port0", // Product control VCP on the Raspberry Pi for dongle A, connected to the debugger.
+    "RF_DONGLE_B": "/dev/serial/by-id/usb-FTDI_FT230X_Basic_UART_D30G549A-if00-port0" // Product control VCP on the Raspberry Pi for dongle B, without debugger.
   },
   // Enable the Git hooks located in the .githooks folder.
   "postCreateCommand": "git config --local core.hooksPath .githooks",

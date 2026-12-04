@@ -1,5 +1,5 @@
 # ==============================================================================
-# @brief Product stack watermark integration test (SW_INTEGRATION_TEST_10).
+# @brief Product stack watermark integration test.
 #
 # @copyright
 # Copyright (c) 2026 FBS93.
@@ -20,6 +20,7 @@
 # Standard library imports
 # ------------------------------------------------------------------------------
 import contextlib
+import inspect
 import json
 import os
 import re
@@ -35,6 +36,10 @@ from pathlib import Path
 # External library imports
 # ------------------------------------------------------------------------------
 import pytest
+
+# ------------------------------------------------------------------------------
+# Project-specific imports
+# ------------------------------------------------------------------------------
 
 # ==============================================================================
 # CONSTANTS
@@ -62,14 +67,14 @@ PATTERN = 0xA5
 ROOT = Path(__file__).resolve().parents[5]
 
 ##
-# @brief Shared public CLI configuration for finite, non-transmitting RX.
+# @brief Shared public CLI configuration for bounded packet reception.
 ##
 COMMON = {
   "rf_frequency_hz": "868000000",
-  "payload_length_bytes": "32",
+  "payload_length_bytes": "255",
   "tx_output_power_dbm": "-9",
   "preamble_length": "8",
-  "operation_timeout": "disabled",
+  "operation_timeout": "5",
   "tx_ramp_time_us": "40",
   "rx_mode": "single",
   "rx_timeout_control": "0.0625",
@@ -313,9 +318,10 @@ def required(name):
 # @param[in] peer SSH user and host.
 # @param[in] command Remote command arguments.
 # @param[in] source Optional standard input.
+# @param[in] timeout Command deadline, including the complete remote workload.
 # @return Completed command standard output.
 ##
-def remote(peer, command, source=None):
+def remote(peer, command, source=None, timeout=COMMAND_TIMEOUT):
   result = subprocess.run(
     [
       "ssh",
@@ -329,53 +335,55 @@ def remote(peer, command, source=None):
     input=source,
     text=True,
     capture_output=True,
-    timeout=COMMAND_TIMEOUT,
+    timeout=timeout,
   )
+  if result.returncode != 0:
+    print(result.stdout + result.stderr, flush=True)
   assert result.returncode == 0, (result.stdout + result.stderr)[-2000:]
   return result.stdout
 
 
 ##
-# @brief Select the product FT230X, never the separate logging UART.
+# @brief Validate explicit, distinct product FT230X identities on the VCP host.
 # @param[in] peer SSH user and host.
-# @return First product adapter by-id path in sorted order.
+# @return Product VCP paths for DUT A and peer B, in that order.
 ##
 def product_vcp(peer):
-  devices = json.loads(
-    remote(
-      peer,
-      [
-        "python3",
-        "-c",
-        (
-          "import glob,json; print(json.dumps(sorted(glob.glob("
-          "'/dev/serial/by-id/usb-FTDI_FT230X_Basic_UART_*-if00-port0'))))"
-        ),
-      ],
-    )
+  dut_vcp = required("RF_DONGLE_A")
+  peer_vcp = required("RF_DONGLE_B")
+  devices = [dut_vcp, peer_vcp]
+
+  source = (
+    "import glob, pathlib, sys\n"
+    "devices = sys.argv[1:]\n"
+    "available = glob.glob('/dev/serial/by-id/"
+    "usb-FTDI_FT230X_Basic_UART_*-if00-port0')\n"
+    "assert all(d in available for d in devices), (devices, available)\n"
+    "paths = [pathlib.Path(d).resolve() for d in devices]\n"
+    "assert len(set(paths)) == len(devices), 'VCPs must be distinct'\n"
+    "assert all(p.is_char_device() for p in paths), paths\n"
+    "for d, p in zip(devices, paths): print(f'Selected: {d} -> {p}')\n"
   )
-  assert devices, (
-    "Product VCP not found: no FT230X by-id path on the Raspberry Pi"
-  )
-  device = devices[0]
-  print(f"Product VCP: {device}", flush=True)
-  return device
+  print(remote(peer, ["python3", "-", *devices], source), end="", flush=True)
+  return devices
 
 
 ##
 # @brief Hold the cooperative target lock and reject a busy product VCP.
 # @param[in] peer SSH user and host.
-# @param[in] device Explicit product VCP.
+# @param[in] devices Explicit DUT and peer product VCPs.
 ##
 @contextlib.contextmanager
-def target_access(peer, device):
+def target_access(peer, devices):
   # flock is held until this SSH session closes; no server process is owned.
   script = f"""
 set -eu
-test -c {shlex.quote(device)} || {{ echo 'Product VCP missing'; exit 1; }}
-if fuser {shlex.quote(device)} >/dev/null 2>&1; then
+for device in {shlex.join(devices)}; do
+test -c "$device" || {{ echo 'Product VCP missing'; exit 1; }}
+if fuser "$(readlink -f "$device")" >/dev/null 2>&1; then
   echo 'Product VCP busy'; exit 1
 fi
+done
 echo READY
 read -r done
 """
@@ -476,53 +484,142 @@ def idle(peer, device):
 
 
 ##
-# @brief Execute bounded public configuration, RX, STOP and calibration cycles.
-# @param[in] peer SSH user and host.
-# @param[in] device Product VCP path.
+# @brief Exercise real RX/reporting with the existing CLI transport on the host.
+# @param[in] devices Explicit DUT A and unprogrammed peer B VCPs.
+# @param[in] support Shared bench module namespace on the remote host.
 ##
-def workload(peer, device):
-  with progress("Workload initial RF idle"):
-    idle(peer, device)
+def receive_workload(devices, support):
+  configure = support["configure"]
+  command = support["command"]
+  idle = support["idle"]
+  product_cli = support["product_cli"]
+  diagnostic_state = support["diagnostic_state"]
+  records = support["records"]
+  dut_vcp, peer_vcp = devices
+
   for cycle in range(CYCLES):
     for packet_type, profile in PROFILES.items():
-      print(
-        f"\nWorkload cycle {cycle + 1}/{CYCLES}: {packet_type.upper()}",
-        flush=True,
-      )
+      # Apply each complete profile independently before exercising RX.
       values = COMMON | profile | {"packet_type": packet_type}
-      options = [
-        item
-        for key, value in values.items()
-        for item in ("--" + key.replace("_", "-"), value)
-      ]
-      with progress("  Configuration verified"):
-        records = cli(peer, device, "set-config", *options)
-        assert records == [
-          {"event": "request_sent", "command": "set-config"}
-        ], records
-        records = cli(peer, device, "get-config", "--timeout", "2")
-        assert records == [{"event": "config"} | values], records
-      # Finite RX lets the public one-shot CLI own all polling and decoding.
-      with progress("  RX and status idle"):
-        reports = cli(peer, device, "rx", "--timeout", "2")
-        assert all(record["event"] == "rx_packet" for record in reports), (
-          reports
+      configure(peer_vcp, values)
+      configure(dut_vcp, values)
+
+      # Retain timeout/completion coverage before loading real RX paths.
+      assert command(dut_vcp, "rx", "--timeout", "2") == []
+      idle(dut_vcp)
+
+      for mode_index, mode in enumerate(("single", "continuous", "duty_cycle")):
+        configure(
+          dut_vcp, values | {"rx_mode": mode, "rx_timeout_control": "10"}
         )
-        idle(peer, device)
-      with progress("  STOP and idle"):
-        cli(peer, device, "stop")
-        idle(peer, device)
-      with progress("  Calibration and idle"):
-        cli(
-          peer,
-          device,
-          "calibrate",
-          "--image-calibration-lower-frequency-hz",
-          "860000000",
-          "--image-calibration-upper-frequency-hz",
-          "880000000",
+        fd = product_cli.open_serial(dut_vcp)
+        try:
+          reader = product_cli.FrameReader(fd)
+          rx_request, rx_response = product_cli.COMMANDS["rx"]
+          diag_request, diag_response = product_cli.COMMANDS["get-diagnostics"]
+          product_cli.write_frame(fd, product_cli.encode_frame(rx_request))
+
+          # A single owner probes readiness and decodes packets; no other
+          # process reads this VCP until its descriptor is closed.
+          product_cli.write_frame(fd, product_cli.encode_frame(diag_request))
+          response, payload = reader.read(time.monotonic() + 2)
+          assert response == diag_response, (response, payload.hex())
+          assert (
+            diagnostic_state(
+              records(product_cli.response_record(response, payload))
+            )
+            == "rx"
+          )
+
+          for index in range(1 if mode == "single" else 2):
+            expected = bytes(
+              (n + cycle * 6 + mode_index * 2 + index) % 256 for n in range(255)
+            )
+
+            # Never emit RF without a fresh, exact safe-power readback.
+            config = command(peer_vcp, "get-config", "--timeout", "1")
+            assert config == [{"event": "config"} | values], config
+            assert config[0]["tx_output_power_dbm"] == "-9", config
+            command(peer_vcp, "tx-packet", "--tx-packet-data", expected.hex())
+
+            response, payload = reader.read(time.monotonic() + 5)
+            assert response == rx_response, (response, payload.hex())
+            text = product_cli.packet_record(payload, packet_type)
+            print(text, flush=True)
+            report = records(text)[0]
+            assert report["event"] == "rx_packet", report
+            assert int(report["received_packet_length_bytes"]) == len(expected)
+            assert bytes.fromhex(report["rx_packet_data"]) == expected, report
+            idle(peer_vcp)
+
+            # Confirm completion or continued listening before the next TX.
+            product_cli.write_frame(fd, product_cli.encode_frame(diag_request))
+            response, payload = reader.read(time.monotonic() + 2)
+            assert response == diag_response, (response, payload.hex())
+            state = diagnostic_state(
+              records(product_cli.response_record(response, payload))
+            )
+            assert state == ("idle" if mode == "single" else "rx"), state
+
+          # Keep STOP on the same descriptor, then release ownership for idle.
+          stop_request, _ = product_cli.COMMANDS["stop"]
+          product_cli.write_frame(fd, product_cli.encode_frame(stop_request))
+        finally:
+          os.close(fd)
+        idle(dut_vcp)
+        print(
+          f"RX verified: cycle={cycle + 1}/{CYCLES} {packet_type} {mode} "
+          f"packets={1 if mode == 'single' else 2} bytes=255; STOP/idle",
+          flush=True,
         )
-        idle(peer, device)
+
+      command(
+        dut_vcp,
+        "calibrate",
+        "--image-calibration-lower-frequency-hz",
+        "860000000",
+        "--image-calibration-upper-frequency-hz",
+        "880000000",
+      )
+      idle(dut_vcp)
+
+
+##
+# @brief Stream shared bench/CLI support and bounded workload without flash.
+# @param[in] peer SSH user and host.
+# @param[in] devices Explicit product VCPs A and B.
+##
+def workload(peer, devices):
+  source = (
+    ROOT / "sys/i_test/sys_test_common/src/sys_test_common.py"
+  ).read_text()
+  source += "\nexec(" + repr((ROOT / "sw/cli/cli.py").read_text())
+  source += ", product_cli.__dict__)\n"
+  source += f"COMMON = {COMMON!r}\nPROFILES = {PROFILES!r}\nCYCLES = {CYCLES}\n"
+  source += inspect.getsource(receive_workload)
+  source += (
+    "\nwith owned_devices(sys.argv[1:]):\n"
+    "  receive_workload(sys.argv[1:], globals())\n"
+  )
+  print(
+    remote(
+      peer,
+      [
+        "timeout",
+        "--signal=INT",
+        "--kill-after=20",
+        "240",
+        "python3",
+        "-u",
+        "-",
+        *devices,
+      ],
+      source,
+      timeout=265,
+    ),
+    end="",
+    flush=True,
+  )
 
 
 ##
@@ -543,7 +640,7 @@ def free_bytes(data, paint_size, reserved_offset):
 
 
 ##
-# @brief Measure actual product stack use under public, non-transmitting load.
+# @brief Measure actual product stack use under real packet reception load.
 ##
 def test_stack_watermark():
   peer = required("RPI_USER") + "@" + required("RPI_HOST")
@@ -556,10 +653,10 @@ def test_stack_watermark():
   )
 
   with progress("Prepare product VCP"):
-    device = product_vcp(peer)
+    devices = product_vcp(peer)
 
   with (
-    target_access(peer, device),
+    target_access(peer, devices),
     tempfile.TemporaryDirectory(
       prefix="stack-watermark-", dir="/tmp"
     ) as temporary,
@@ -576,7 +673,12 @@ def test_stack_watermark():
       require_idle_debugger(peer, port)
 
     with contextlib.closing(Gdb(elf)) as gdb:
-      measure(gdb, host, port, peer, device, temporary)
+      measure(gdb, host, port, peer, devices, temporary)
+
+    with progress("Detached product and peer: final STOP/error-free idle"):
+      for device in devices:
+        cli(peer, device, "stop")
+        idle(peer, device)
 
 
 ##
@@ -585,10 +687,11 @@ def test_stack_watermark():
 # @param[in] host Remote GDB server host.
 # @param[in] port Remote GDB server port.
 # @param[in] peer SSH user and host for public CLI access.
-# @param[in] device Product VCP path.
+# @param[in] devices Explicit DUT A and peer B product VCPs.
 # @param[in] temporary Directory for watermark and snapshot files.
 ##
-def measure(gdb, host, port, peer, device, temporary):
+def measure(gdb, host, port, peer, devices, temporary):
+  device = devices[0]
   running = False
   safe_idle = False
   try:
@@ -596,6 +699,7 @@ def measure(gdb, host, port, peer, device, temporary):
       gdb.command("-gdb-set mi-async on")
       gdb.command(f"-target-select remote {host}:{port}")
       gdb.stopped = True
+
     with progress("Prepare program and verify"):
       gdb.console("monitor reset")
       gdb.console("monitor halt")
@@ -621,6 +725,7 @@ def measure(gdb, host, port, peer, device, temporary):
     assert gdb.value("$control") & 2 == 0, "Thread uses PSP instead of MSP"
     assert bottom < msp <= top and all(x % 8 == 0 for x in (bottom, msp, top))
 
+    # Paint only below the initial MSP and verify before running any workload.
     pattern = Path(temporary) / "pattern.bin"
     snapshot = Path(temporary) / "stack.bin"
     pattern.write_bytes(bytes([PATTERN]) * (msp - bottom))
@@ -634,7 +739,8 @@ def measure(gdb, host, port, peer, device, temporary):
     running = True
     print("Watermark prepared: OK", flush=True)
 
-    workload(peer, device)
+    # All CLI owners must finish before the debugger takes the final snapshot.
+    workload(peer, devices)
     with progress("\nFinal STOP and RF idle"):
       cli(peer, device, "stop")
       idle(peer, device)

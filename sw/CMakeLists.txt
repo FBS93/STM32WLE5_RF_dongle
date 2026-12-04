@@ -1,11 +1,10 @@
-option(U_TEST "Build product unit tests" OFF)
-option(I_TEST "Build product integration tests" OFF)
+option(SW_U_TEST "Build product software unit tests" OFF)
+option(SW_I_TEST "Build product software integration tests" OFF)
+option(SYS_I_TEST "Register product system integration tests" OFF)
+option(QF_TEST "Register product qualification tests" OFF)
 
-if((U_TEST OR I_TEST) AND NOT ECF_TEST)
-  message(
-    FATAL_ERROR
-    "Invalid configuration: U_TEST=ON or I_TEST=ON requires ECF_TEST=ON. Disable product tests or enable ECF_TEST."
-  )
+if((SW_U_TEST OR SW_I_TEST OR SYS_I_TEST OR QF_TEST) AND NOT ECF_TEST_UTILITIES)
+  message(FATAL_ERROR "Project tests require ECF_TEST_UTILITIES=ON.")
 endif()
 
 if(ECF_TARGET_PLATFORM STREQUAL "stm32wle5c8u6_platform")
@@ -32,7 +31,15 @@ if(
   add_subdirectory(src/rf_manager)
   add_subdirectory(src/main)
 
-  if(ECF_TEST AND I_TEST)
+  if(SW_I_TEST)
     add_subdirectory(src/i_test)
   endif()
+endif()
+
+if(SYS_I_TEST)
+  add_subdirectory(../sys/i_test "${CMAKE_CURRENT_BINARY_DIR}/../sys/i_test")
+endif()
+
+if(QF_TEST)
+  add_subdirectory(../pdv/qf_test "${CMAKE_CURRENT_BINARY_DIR}/../pdv/qf_test")
 endif()

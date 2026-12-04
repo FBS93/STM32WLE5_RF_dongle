@@ -2,10 +2,10 @@
 
 # REQ_CLI_1
 
-The system shall provide the executable `stm32wle5-rf-dongle` for manual and scripted operation on a POSIX-compatible host, invoked as `stm32wle5-rf-dongle --device <path> <command> [options]`, where `--device <path>` selects the product Virtual COM Port.
+The system shall provide a command-line interface usable from a terminal and scripts on a POSIX-compatible host, allowing explicit selection of the product Virtual COM Port.
 
 Validation criteria:
-- Invoke each supported command interactively and from a non-interactive script and verify access through the explicitly selected device.
+- Invoke each supported command from a terminal and a non-interactive script and verify access through the explicitly selected device.
 - Verify that invocation without `--device <path>` is rejected before product access.
 
 Domain:

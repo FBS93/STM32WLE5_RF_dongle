@@ -33,10 +33,20 @@ add_link_options(
 # Add custom cmake function to add executable.
 include(tools/cmake/functions/ew_add_executable.cmake)
 
-# Set ECF_TEST to OFF if not defined.
+# Set ECF test suites to OFF if not defined.
+option(ECF_TEST_UTILITIES "Enable shared ECF test and mock utilities" OFF)
+
+# Set ECF test suites to OFF if not defined.
 option(ECF_TEST "Build Embedded C Framework tests" OFF)
 
-if(ECF_TEST)
+if(ECF_TEST AND NOT ECF_TEST_UTILITIES)
+  message(
+    FATAL_ERROR
+    "Invalid configuration: ECF_TEST=ON requires ECF_TEST_UTILITIES=ON. Disable ECF tests or enable ECF_TEST_UTILITIES."
+  )
+endif()
+
+if(ECF_TEST_UTILITIES)
   # Enable CTest.
   enable_testing()
 
@@ -88,10 +98,10 @@ if(NOT DEFINED EBF_PORT)
   )
 endif()
 
-if(EBF_PORT STREQUAL "EBF_PORT_POSIX_NON_PREEMPTIVE_FUZZ" AND ECF_TEST)
+if(EBF_PORT STREQUAL "EBF_PORT_POSIX_NON_PREEMPTIVE_FUZZ" AND ECF_TEST_UTILITIES)
   message(
     FATAL_ERROR
-    "Invalid configuration: ECF_TEST=ON is not supported with EBF_PORT=EBF_PORT_POSIX_NON_PREEMPTIVE_FUZZ. Disable ECF_TEST or select a non-fuzz port."
+    "Invalid configuration: ECF_TEST_UTILITIES=ON is not supported with EBF_PORT=EBF_PORT_POSIX_NON_PREEMPTIVE_FUZZ. Disable test utilities and tests or select a non-fuzz port."
   )
 endif()
 

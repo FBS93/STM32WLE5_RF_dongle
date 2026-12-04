@@ -578,6 +578,70 @@ ETF_TEST_SUITE(host_command_set_config)
     }
   }
 
+  ETF_TEST(fskCarrierMarginFrontier)
+  {
+    static const struct
+    {
+      uint32_t carrier;
+      uint32_t rate;
+      uint32_t deviation;
+      uint32_t publications;
+    } cases[] = {{0x36400000UL, 44383UL, 32768UL, 1U},
+                 {0x36400000UL, 44384UL, 32768UL, 0U},
+                 {0x1B100000UL, 44384UL, 32768UL, 1U},
+                 {0x36400000UL, 44383UL, 32769UL, 0U}};
+    hostCommandManager_t manager = {0};
+    events_hostDataAvailable_t data_available = {
+      .super = EDF_EVENT_IMMUTABLE_INIT(EVENTS_HOST_DATA_AVAILABLE)};
+    uint8_t decoded[sizeof(fskPayload) + 6U] = {1U, 0U};
+    uint8_t encoded[EMF_COBS_ENCODED_SIZE(sizeof(decoded))];
+    uint16_t payload_length = sizeof(fskPayload);
+    uint16_t crc;
+    uint16_t encoded_length;
+    uint32_t previous_count;
+    uint32_t previous_allocations;
+    size_t index;
+
+    // At 868 MHz: 44384 + 2*31250 + 10416 = 117300 Hz: reject equality.
+    // 433 MHz reduces pair error to 5196 Hz. One D step adds ~1.907 Hz.
+    EMF_endian_u16WriteBuffLE(&decoded[2], &payload_length);
+    for (index = 0U; index < sizeof(fskPayload); ++index)
+    {
+      decoded[4U + index] = fskPayload[index];
+    }
+    decoded[18] = 0x0BU;
+    for (index = 0U; index < sizeof(cases) / sizeof(cases[0]); ++index)
+    {
+      EMF_endian_u32WriteBuffLE(&decoded[5], &cases[index].carrier);
+      EMF_endian_u24WriteBuffLE(&decoded[11], &cases[index].rate);
+      EMF_endian_u24WriteBuffLE(&decoded[14], &cases[index].deviation);
+      crc = EMF_crc_16CCITT(decoded, sizeof(decoded) - 2U);
+      EMF_endian_u16WriteBuffLE(&decoded[sizeof(decoded) - 2U], &crc);
+      EMF_cobs_encode(decoded, sizeof(decoded), encoded, &encoded_length);
+      previous_count = publicationCount;
+      previous_allocations = allocationIndex;
+      EMF_byteFifo_push(&rxFifo, encoded, encoded_length);
+      hostCommandManagerActivities_handleHostDataAvailable(&manager,
+                                                           &data_available);
+      ETF_VERIFY(EMF_byteFifo_isEmpty(&rxFifo));
+      ETF_VERIFY(publicationCount ==
+                 previous_count + cases[index].publications);
+      ETF_VERIFY(allocationIndex ==
+                 previous_allocations + cases[index].publications);
+      if (cases[index].publications != 0U)
+      {
+        ETF_VERIFY(
+          publishedConfigurations[previous_count]
+            .configuration.packet_type_configuration.fsk.bit_rate_bps ==
+          cases[index].rate);
+        ETF_VERIFY(publishedConfigurations[previous_count]
+                     .configuration.packet_type_configuration.fsk
+                     .frequency_deviation_hz == cases[index].deviation);
+      }
+      ETF_VERIFY(hostCommandManagerHal_write_fake.call_count == 0U);
+    }
+  }
+
   ETF_TEST(fskRejectsInsufficientReceiveBandwidth)
   {
     hostCommandManager_t manager = {0};

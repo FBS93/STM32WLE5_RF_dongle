@@ -33,7 +33,8 @@ The ECF build configuration is mainly controlled through the following CMake cac
 | `EBF_CORE` | Selects the [Core](../embedded_base_framework/doc/ebf.md#glossary) used by EBF. |
 | `EBF_PORT` | Selects the [Port](../embedded_base_framework/doc/ebf.md#glossary) used by EBF. |
 | `ECF_TARGET_PLATFORM` | Selects an internal or external target platform package. Leave undefined for host execution. |
-| `ECF_TEST` | Enables `CTest`, the ECF CMake test and mock helper functions and the ECF tests. |
+| `ECF_TEST_UTILITIES` | CMake option that enables CTest, ECF test and mock helper functions, and shared test libraries. Defaults to `OFF`. |
+| `ECF_TEST` | CMake option that enables the ECF test suites. Requires `ECF_TEST_UTILITIES=ON`. Defaults to `OFF`. |
 
 These variables are typically defined in the project [CMakePresets.json](../../../CMakePresets.json).
 
@@ -49,7 +50,7 @@ The [STM32F103C8Tx platform package](../platform/stm32f103c8tx/doc/stm32f103c8tx
 
 ### Test and mock integration
 
-When `ECF_TEST` is enabled, ECF loads its CMake functions for test registration and mock integration.
+When `ECF_TEST_UTILITIES` is enabled, ECF loads its CMake functions for test registration and mock integration.
 
 For software tests and mocks using the ECF test and mock utilities, ECF provides the CMake functions defined in [`ecf_test.cmake`](../tools/cmake/functions/ecf_test.cmake) and [`ecf_mock.cmake`](../tools/cmake/functions/ecf_mock.cmake). The function contracts and expected usage are defined in their header documentation.
 

@@ -55,11 +55,9 @@
 /** @brief HSE32 frequency used by the encoded FSK deviation, in hertz. */
 #define HSE32_FREQUENCY_HZ 32000000ULL
 /**
- * @brief 160 Hz is 5 ppm at 32 MHz, conservatively rounded from 4.4 ppm
- * without aging for Y1 ECS-TXO-25CSMV-320-DY-TR; datasheet:
- * https://ecsxtal.com/store/pdf/ECS-TXO-25CSMV.pdf.
+ * @brief Per-node TCXO tolerance including first-year aging; REQ_PARAMETER_11.
  */
-#define HSE32_MAX_FREQUENCY_ERROR_HZ 160ULL
+#define HSE32_TOLERANCE_PPM 6ULL
 /** @brief Denominator of one encoded FSK frequency-deviation step. */
 #define FSK_DEVIATION_STEP_DENOMINATOR (1ULL << 25U)
 /** @brief Number of 15.625 microsecond radio timer ticks per second. */
@@ -175,9 +173,11 @@ static bool isRxTimeoutValid(uint8_t rx_mode, uint32_t timeout);
  * @brief Returns whether the FSK modulation constraints are valid.
  *
  * @param[in] fsk FSK modulation configuration to validate.
+ * @param[in] rf_frequency Encoded RF carrier frequency.
  * @return True when occupied bandwidth and receive bandwidth checks pass.
  */
-static bool isFskModulationValid(const rfTypes_configurationFsk_t* fsk);
+static bool isFskModulationValid(const rfTypes_configurationFsk_t* fsk,
+                                 uint32_t rf_frequency);
 /**
  * @brief Returns whether the FSK RX duty-cycle timing is valid.
  *
@@ -405,7 +405,8 @@ static bool isRxTimeoutValid(uint8_t rx_mode, uint32_t timeout)
   return (rx_mode != 0U) || (timeout <= 0xFFFFFEUL);
 }
 
-static bool isFskModulationValid(const rfTypes_configurationFsk_t* fsk)
+static bool isFskModulationValid(const rfTypes_configurationFsk_t* fsk,
+                                 uint32_t rf_frequency)
 {
   uint64_t occupied_bandwidth_scaled;
   uint64_t bandwidth_hz;
@@ -413,7 +414,8 @@ static bool isFskModulationValid(const rfTypes_configurationFsk_t* fsk)
   EAF_ASSERT(fsk != NULL);
 
   bandwidth_hz = getFskBandwidthHz(fsk->receive_bandwidth_khz);
-  // Evaluate BW > BR + 2D + 2E_HSE32 in D's encoded scale to avoid rounding.
+  // Evaluate BW > BR + 2D + 2*fRF*ppm/1e6 without rounding.
+  // The common 2^25 scale cancels; 32 MHz / 1e6 is exactly 32.
   occupied_bandwidth_scaled =
     (2ULL * fsk->frequency_deviation_hz * HSE32_FREQUENCY_HZ) +
     (fsk->bit_rate_bps * FSK_DEVIATION_STEP_DENOMINATOR);
@@ -421,8 +423,9 @@ static bool isFskModulationValid(const rfTypes_configurationFsk_t* fsk)
   return (bandwidth_hz != 0ULL) &&
          (occupied_bandwidth_scaled <=
           (250000ULL * 2ULL * FSK_DEVIATION_STEP_DENOMINATOR)) &&
-         ((occupied_bandwidth_scaled + (2ULL * HSE32_MAX_FREQUENCY_ERROR_HZ *
-                                        FSK_DEVIATION_STEP_DENOMINATOR)) <
+         ((occupied_bandwidth_scaled +
+           (2ULL * rf_frequency * (HSE32_FREQUENCY_HZ / 1000000ULL) *
+            HSE32_TOLERANCE_PPM)) <
           (bandwidth_hz * FSK_DEVIATION_STEP_DENOMINATOR));
 }
 
@@ -482,7 +485,8 @@ static bool isConfigurationValid(const rfTypes_configuration_t* configuration)
     valid = (fsk.bit_rate_bps >= 600UL) && (fsk.bit_rate_bps <= 300000UL) &&
             (fsk.frequency_deviation_hz >= 0x000276UL) &&
             (fsk.frequency_deviation_hz <= 0x033333UL) &&
-            isPulseShapeValid(fsk.pulse_shape) && isFskModulationValid(&fsk) &&
+            isPulseShapeValid(fsk.pulse_shape) &&
+            isFskModulationValid(&fsk, configuration->rf_frequency_hz) &&
             (fsk.preamble_length >= 8U) && (fsk.payload_length_mode <= 1U) &&
             ((fsk.preamble_detection_length_bits == 0x00U) ||
              ((fsk.preamble_detection_length_bits >= 0x04U) &&

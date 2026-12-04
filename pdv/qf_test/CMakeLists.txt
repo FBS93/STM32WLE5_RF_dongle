@@ -1,0 +1,6 @@
+add_subdirectory(cad)
+add_subdirectory(calibration)
+add_subdirectory(config_cli)
+add_subdirectory(continuous_tx)
+add_subdirectory(rf_packet)
+add_subdirectory(rx_modes)

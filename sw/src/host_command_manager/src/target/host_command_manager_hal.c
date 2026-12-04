@@ -108,10 +108,12 @@
 #define USART_CR1_RE (1UL << 2U)
 /** @brief Transmitter enable bit. */
 #define USART_CR1_TE (1UL << 3U)
-/** @brief RX-not-empty interrupt enable bit. */
-#define USART_CR1_RXNEIE (1UL << 5U)
-/** @brief TX-empty interrupt enable bit. */
-#define USART_CR1_TXEIE (1UL << 7U)
+/** @brief RX FIFO-not-empty interrupt enable bit. */
+#define USART_CR1_RXFNEIE (1UL << 5U)
+/** @brief TX FIFO-not-full interrupt enable bit. */
+#define USART_CR1_TXFNFIE (1UL << 7U)
+/** @brief Enable the eight-byte hardware RX and TX FIFOs. */
+#define USART_CR1_FIFOEN (1UL << 29U)
 /** @brief USART framing, noise, and overrun error interrupt enable bit. */
 #define USART_CR3_EIE (1UL << 0U)
 /** @brief Framing error flag. */
@@ -120,10 +122,10 @@
 #define USART_ISR_NE (1UL << 2U)
 /** @brief Overrun error flag. */
 #define USART_ISR_ORE (1UL << 3U)
-/** @brief Receive-data-register-not-empty flag. */
-#define USART_ISR_RXNE (1UL << 5U)
-/** @brief Transmit-data-register-empty flag. */
-#define USART_ISR_TXE (1UL << 7U)
+/** @brief Receive FIFO-not-empty flag. */
+#define USART_ISR_RXFNE (1UL << 5U)
+/** @brief Transmit FIFO-not-full flag. */
+#define USART_ISR_TXFNF (1UL << 7U)
 /** @brief Transmitter acknowledgement flag. */
 #define USART_ISR_TEACK (1UL << 21U)
 /** @brief Receiver acknowledgement flag. */
@@ -216,7 +218,10 @@ void hostCommandManagerHal_init(void)
   USART2_BRR = USART2_BRR_115200_AT_32MHZ;
   // Error flags are cleared by writing one to their ICR bits.
   USART2_ICR = USART_ICR_ERROR_MASK;
-  USART2_CR1 = USART_CR1_UE | USART_CR1_RE | USART_CR1_TE | USART_CR1_RXNEIE;
+  // RM0461: FIFOEN must be configured with UE clear. RXFNEIE requests service
+  // from the first byte; buffering absorbs the higher-priority radio ISR.
+  USART2_CR1 = USART_CR1_FIFOEN;
+  USART2_CR1 |= USART_CR1_UE | USART_CR1_RE | USART_CR1_TE | USART_CR1_RXFNEIE;
   while ((USART2_ISR & (USART_ISR_TEACK | USART_ISR_REACK)) !=
          (USART_ISR_TEACK | USART_ISR_REACK))
   {
@@ -260,6 +265,7 @@ uint32_t hostCommandManagerHal_read(uint8_t* data, uint32_t capacity)
 
 void hostCommandManagerHal_write(const uint8_t* data, uint32_t length)
 {
+  uint32_t index;
   bool was_empty;
 
   EAF_ASSERT_BLOCK_BEGIN();
@@ -269,16 +275,27 @@ void hostCommandManagerHal_write(const uint8_t* data, uint32_t length)
   EAF_ASSERT_IN_BLOCK(length <= TX_FIFO_CAPACITY);
   EAF_ASSERT_BLOCK_END();
 
-  // Keep enqueue and transmitter kick atomic with respect to the ISR.
+  /**
+   * Only this function enqueues TX data; the ISR only removes it.
+   * Once checked, sufficient space remains available for the whole write.
+   */
   EBF_CRITICAL_SECTION_ENTRY();
   EAF_ASSERT_IN_CRITICAL_SECTION(length <= EMF_byteFifo_getFree(&txFifo));
-  was_empty = EMF_byteFifo_isEmpty(&txFifo);
-  EMF_byteFifo_push(&txFifo, data, length);
-  if (was_empty)
-  {
-    USART2_CR1 |= USART_CR1_TXEIE;
-  }
   EBF_CRITICAL_SECTION_EXIT();
+
+  // A whole-frame copy with IRQs masked can overrun RX at 115200 baud.
+  // Keep each byte enqueue and transmitter kick atomic, not the whole frame.
+  for (index = 0U; index < length; ++index)
+  {
+    EBF_CRITICAL_SECTION_ENTRY();
+    was_empty = EMF_byteFifo_isEmpty(&txFifo);
+    EMF_byteFifo_push(&txFifo, &data[index], 1U);
+    if (was_empty)
+    {
+      USART2_CR1 |= USART_CR1_TXFNFIE;
+    }
+    EBF_CRITICAL_SECTION_EXIT();
+  }
 }
 
 /** @brief Handles USART2 RX and TX interrupts owned by host command manager. */
@@ -290,16 +307,19 @@ void USART2_IRQHandler(void)
 
   EAF_ASSERT(initialized);
 
-  status = USART2_ISR;
-  if ((status & USART_ISR_ERROR_MASK) != 0U)
+  while (true)
   {
-    // Error flags are cleared by writing one to their ICR bits.
-    USART2_ICR = USART_ICR_ERROR_MASK;
-    EAF_ERROR();
-  }
-
-  if ((status & USART_ISR_RXNE) != 0U)
-  {
+    status = USART2_ISR;
+    if ((status & USART_ISR_ERROR_MASK) != 0U)
+    {
+      // Check each FIFO entry: framing/noise flags belong to the oldest byte.
+      USART2_ICR = USART_ICR_ERROR_MASK;
+      EAF_ERROR();
+    }
+    if ((status & USART_ISR_RXFNE) == 0U)
+    {
+      break;
+    }
     // Keep one notification pending throughout the consumer's drain loop.
     byte = (uint8_t)USART2_RDR;
     EAF_ASSERT(!EMF_byteFifo_isFull(&rxFifo));
@@ -312,15 +332,15 @@ void USART2_IRQHandler(void)
     }
   }
 
-  // Drain ready bytes and stop TX-empty interrupts once the FIFO is empty.
-  while (((USART2_ISR & USART_ISR_TXE) != 0U) && !EMF_byteFifo_isEmpty(&txFifo))
+  // Fill available hardware slots and stop interrupts when software is empty.
+  while (((USART2_ISR & USART_ISR_TXFNF) != 0U) && !EMF_byteFifo_isEmpty(&txFifo))
   {
     EMF_byteFifo_pop(&txFifo, &byte, 1U);
     USART2_TDR = byte;
   }
   if (EMF_byteFifo_isEmpty(&txFifo))
   {
-    USART2_CR1 &= ~USART_CR1_TXEIE;
+    USART2_CR1 &= ~USART_CR1_TXFNFIE;
   }
 
   EDF_ISRExit();

@@ -706,6 +706,30 @@ class CliTests(unittest.TestCase):
     )
 
   ##
+  # @brief Encode paired frequency/power endpoints only on mocked transport.
+  ##
+  def test_config_frequency_power_endpoints(self):
+    # Independent REQ_INTERFACE_1 prefix bytes; no radio or restore path.
+    for frequency, power, prefix in (
+      (150000000, -9, "01 00006009 20 f7"),
+      (960000000, 22, "01 0000003c 20 16"),
+    ):
+      with self.subTest(frequency=frequency, power=power):
+        status, stdout, stderr, wire = self.run_cli(
+          self.config_args(
+            "lora", rf_frequency_hz=frequency, tx_output_power_dbm=power
+          )
+        )
+        self.assertEqual(
+          (status, stdout, stderr),
+          (0, "event=request_sent command=set-config\n", ""),
+        )
+        payload = bytes.fromhex(prefix) + CONFIG_PAYLOADS["lora"][7:]
+        body = struct.pack("<HH", 1, len(payload)) + payload
+        body += struct.pack("<H", binascii.crc_hqx(body, 0))
+        self.assertEqual(cli.cobs_decode(wire[:-1]), body)
+
+  ##
   # @brief Reject missing/foreign fields and hardware-independent dependencies.
   ##
   def test_set_config_invalid(self):
@@ -831,6 +855,35 @@ class CliTests(unittest.TestCase):
         self.assertEqual(
           self.run_cli(self.config_args(packet_type, **changes))[0], 0
         )
+
+  ##
+  # @brief Check the RF-referred FSK margin and its strict quantized frontier.
+  ##
+  def test_fsk_carrier_margin(self):
+    # Dcode=32768 gives exactly 31250 Hz; at 868 MHz the pair error is
+    # 10416 Hz, so 44384 + 62500 + 10416 = 117300 (equality rejects).
+    for frequency, rate, expected in (
+      (868000000, 44383, 0),
+      (868000000, 44384, 2),
+      (433000000, 44384, 0),
+    ):
+      with self.subTest(frequency=frequency, rate=rate):
+        result = self.run_cli(
+          self.config_args(
+            "fsk",
+            rf_frequency_hz=frequency,
+            generic_bit_rate_bps=rate,
+            generic_frequency_deviation_hz="31250",
+            fsk_receive_bandwidth_k_hz="117.3",
+          )
+        )
+        self.assertEqual(result[0], expected)
+        if expected:
+          self.assertEqual((result[1], result[3]), ("", b""))
+        else:
+          payload = cli.cobs_decode(result[3][:-1])[4:-2]
+          self.assertEqual(payload[7:10], rate.to_bytes(3, "little"))
+          self.assertEqual(payload[10:15], bytes.fromhex("008000000b"))
 
   ##
   # @brief Keep strict duty-window inequalities and reject sub-step fractions.

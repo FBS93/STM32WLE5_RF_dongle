@@ -14,8 +14,11 @@ target_include_directories(
 )
 
 add_subdirectory(src)
-add_subdirectory(edf_test)
 add_subdirectory(examples)
+
+if(ECF_TEST_UTILITIES)
+  add_subdirectory(edf_test)
+endif()
 
 if(ECF_TEST)
   add_subdirectory(test)

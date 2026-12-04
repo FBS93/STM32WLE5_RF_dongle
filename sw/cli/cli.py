@@ -132,6 +132,7 @@ ACTIVE_OPERATIONS = dict(
 # Exact physical-unit factors; multibyte integers are little-endian.
 FREQUENCY_FACTOR = Decimal(32000000) / Decimal(2**25)
 TIME_FACTOR = Decimal("0.000015625")
+HSE32_TOLERANCE_PPM = 6
 
 # Field descriptors: output key, byte size, interpretation. A tuple is a range;
 # a dict is an enum; Decimal is a scale; strings select the special formats.
@@ -662,11 +663,14 @@ def validate_configuration(values):
 
   if packet_type == "fsk":
     occupied = (
-      Decimal(values["generic_frequency_deviation_hz"])
-      + Decimal(values["generic_bit_rate_bps"]) / 2
+      Fraction(values["generic_frequency_deviation_hz"])
+      + Fraction(values["generic_bit_rate_bps"]) / 2
     )
-    bandwidth = Decimal(values["fsk_receive_bandwidth_k_hz"]) * 1000
-    if occupied > 250000 or 2 * occupied >= bandwidth:
+    bandwidth = Fraction(values["fsk_receive_bandwidth_k_hz"]) * 1000
+    error = (
+      2 * Fraction(values["rf_frequency_hz"]) * HSE32_TOLERANCE_PPM / 1000000
+    )
+    if occupied > 250000 or 2 * occupied + error >= bandwidth:
       raise ValueError(
         "FSK deviation/bit rate exceeds modulation or RX bandwidth"
       )

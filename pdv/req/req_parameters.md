@@ -336,8 +336,8 @@ Allowed values:
 
 Dependencies and constraints:
 - [reqp_fskReceiveBandwidthKHz](#req_parameter_11) expressed in Hz > ([reqp_genericBitRateBps](#req_parameter_8) + (2 × [reqp_genericFrequencyDeviationHz](#req_parameter_9)) + the frequency-error term).
-- The frequency-error term = (2 × the HSE32 frequency error), with both expressed in Hz.
-- The HSE32 frequency error is the maximum absolute deviation, expressed in Hz, of the implemented HSE32 frequency from 32000000 Hz over the applicable operating conditions.
+- The frequency-error term in Hz = 2 × [reqp_rfFrequencyHz](#req_parameter_2) expressed in Hz × 6 / 1000000, allowing 6 ppm per node referred to the RF carrier, for both endpoints using the same TCXO tolerance budget over manufacturer-specified conditions and first-year aging.
+- The 6 ppm budget conservatively rounds up 5.4 ppm: 2 initial + 2 temperature (−30 to +85 °C) + 0.2 supply (±5%) + 0.2 load (±10%) + 1 first-year aging, for Y1 ECS-TXO-25CSMV-320-DY-TR; see [manufacturer datasheet](https://ecsxtal.com/store/pdf/ECS-TXO-25CSMV.pdf), p. 1, and RM0461 §4.3.5, §4.5.3 and §4.8.4 for transfer of HSE32 fractional error to RF.
 
 Domain:
 - sw

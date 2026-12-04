@@ -2,7 +2,7 @@
 
 ## stack_watermark overview
 
-Measure the product MSP stack watermark through J-Link/SWD while the public [CLI](../../../../cli/cli.md) supplies bounded, non-transmitting RF operations.
+Measure the product MSP stack watermark through J-Link/SWD under bounded [CLI](../../../../cli/cli.md) operations and real LoRa/FSK packet reception.
 
 Upstream traceability:
 - [SW_ARCH_DESIGN_2](../../../../arch/sw_designs.md#sw_arch_design_2)
@@ -11,16 +11,17 @@ Status: approved
 
 ## Use case
 
-The product ELF is loaded and verified on the target through J-Link/SWD using the existing [remote debug setup](../../../../../doc/development_methodology/software_domain/resources/embedded_target_remote_debugging.md), without firmware instrumentation or an EDFTest image. At the exact `main` entry before its prologue, the execution context and ELF stack bounds are checked and only `[bottom, MSP)` is painted and read back.
+Use the common [development setup](../../../../../README.md#development-setup): `RF_DONGLE_A` is the debugger-connected DUT; `RF_DONGLE_B` is the preprogrammed CLI peer. Select distinct FT230X product VCPs, not the logging UART, and leave other debug/UART clients inactive. Only A is programmed.
 
-Without intermediate halts, the public CLI drives three cycles of LoRa and FSK configuration, configuration queries, finite single RX, STOP and calibration, confirming public RF idle after each operation. No TX command is issued. A final STOP and idle confirmation precede the halt and capture of MSP and the complete stack. Teardown resumes and disconnects the product; failure recovery attempts STOP/idle, then reset and an idle check if needed, without masking the failure.
-
-The CLI uses the first sorted FT230X product VCP by-id path on the Raspberry Pi, not the FT232 logging UART; no matches fail before programming. Other debug/UART clients must be inactive: cooperative locks and busy-client checks do not reserve hardware against IDE clients. @todo: assign specific ports in the test setup.
+Steps:
+1. Load and verify the product ELF without firmware instrumentation; establish the watermark at `main` entry.
+2. Without intermediate halts, run three cycles of LoRa and FSK configuration/readback, finite single RX timeout and calibration.
+3. For each profile and cycle, receive one packet in single RX and two distinct packets each in continuous and duty-cycle RX (`until_packet`), with STOP/idle between modes. The peer sends 255-byte packets (the maximum [payload length](../../../../../pdv/req/req_parameters.md#req_parameter_3), address filtering disabled) at verified −9 dBm; the DUT never transmits. Require RX readiness, exact reported length/content and error-free expected state after reception.
+4. STOP both nodes and confirm error-free idle before halting the DUT and capturing the stack.
+5. Report capacity, used/free bytes and free percentage; require at least 30% free. Resume/disconnect the DUT and confirm both nodes idle.
 
 ## Verification scope
 
-Report capacity, observed reserved/overwritten bytes, free bytes and free percentage. Require at least `MIN_FREE_PERCENT` (30%) free: this is a test acceptance criterion, not a new architecture requirement. Capacity comes from ELF symbols, not a hardcoded stack size. Count the initially unpainted upper stack and the final MSP reservation as used, even if bytes match the pattern; the remaining untouched prefix is the measured free margin.
+The 30% margin is a test acceptance criterion, not an architecture requirement. Capacity is derived from the ELF; initially unpainted and final MSP-reserved bytes count as used. Packet failures fail the test independently of stack margin.
 
-Watermarking cannot detect transient reservations without writes or writes identical to the pattern. Startup before `main` is excluded. This sequential, representative workload does not establish worst-case interrupt stress; normal debug overhead is accepted. Halts do not freeze all peripherals, and public RF idle does not prove internal scheduler quiescence. No watchdog configuration is changed.
-
-@todo: add packet reception workloads when a second device is available; this single-device test does not validate RF packet reception.
+Startup before `main`, unwritten transient reservations and writes identical to the pattern are not measured. RX loads are representative, not exhaustive RF qualification or a worst-case stack bound. Debug overhead remains; RF idle does not establish internal quiescence.
