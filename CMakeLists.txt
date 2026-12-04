@@ -98,7 +98,10 @@ if(NOT DEFINED EBF_PORT)
   )
 endif()
 
-if(EBF_PORT STREQUAL "EBF_PORT_POSIX_NON_PREEMPTIVE_FUZZ" AND ECF_TEST_UTILITIES)
+if(
+  EBF_PORT STREQUAL "EBF_PORT_POSIX_NON_PREEMPTIVE_FUZZ"
+  AND ECF_TEST_UTILITIES
+)
   message(
     FATAL_ERROR
     "Invalid configuration: ECF_TEST_UTILITIES=ON is not supported with EBF_PORT=EBF_PORT_POSIX_NON_PREEMPTIVE_FUZZ. Disable test utilities and tests or select a non-fuzz port."

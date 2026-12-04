@@ -333,7 +333,8 @@ void USART2_IRQHandler(void)
   }
 
   // Fill available hardware slots and stop interrupts when software is empty.
-  while (((USART2_ISR & USART_ISR_TXFNF) != 0U) && !EMF_byteFifo_isEmpty(&txFifo))
+  while (((USART2_ISR & USART_ISR_TXFNF) != 0U) &&
+         !EMF_byteFifo_isEmpty(&txFifo))
   {
     EMF_byteFifo_pop(&txFifo, &byte, 1U);
     USART2_TDR = byte;

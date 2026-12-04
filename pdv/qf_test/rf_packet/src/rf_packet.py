@@ -107,9 +107,7 @@ def check_packets(devices):
       active.collect(0.5)
       assert len(record_lines(active.output)) == 1, active.output
       expected = (
-        b"broadcast"
-        if filtering == "node_and_broadcast"
-        else b"recovery"
+        b"broadcast" if filtering == "node_and_broadcast" else b"recovery"
       )
       configure(
         a,
