@@ -272,7 +272,20 @@ static void configure_ijon_runtime(afl_state_t *afl) {
   save_ijon_state_for_fastresume(afl->fsrv.map_size, afl->fsrv.map_size,
                                  afl->fsrv.real_map_size, target_map_size);
 
+  afl->ijon_cov_bytes = afl->fsrv.real_map_size > MAP_SIZE_IJON_MAP
+                            ? afl->fsrv.real_map_size - MAP_SIZE_IJON_MAP
+                            : 0;
+
   afl_ijon_retire_max = getenv("AFL_IJON_RETIRE_MAX") != NULL;
+
+  if (getenv("AFL_IJON_REPLAY_INTERVAL")) {
+
+    int interval = atoi(getenv("AFL_IJON_REPLAY_INTERVAL"));
+
+    if (interval < 0) { interval = 0; }
+    afl_ijon_replay_interval = interval;
+
+  }
 
 }
 
@@ -325,6 +338,15 @@ static void usage(u8 *argv0, int more_help) {
 #endif
 #if defined(__linux__)
       "  -K dir        - use python script to interact with GUI (GUI mode)\n"
+#endif
+      "  -J[letters]   - state fuzzing mode for stateful targets, -J without\n"
+      "                  letters is the same as -Jdcbm:\n"
+      "                  d=deep-input shelf, c=harness self-check,\n"
+      "                  b=execution cost benchmark,\n"
+#ifdef AFL_TARGET_WATCHDOG
+      "                  m=hit-count high-water, w=hang watchdog\n"
+#else
+      "                  m=hit-count high-water\n"
 #endif
       "\n"
 
@@ -442,6 +464,7 @@ static void usage(u8 *argv0, int more_help) {
       "AFL_DUMB_FORKSRV: use fork server without feedback from target\n"
       "AFL_EXIT_WHEN_DONE: exit when all inputs are run and no new finds are found\n"
       "AFL_EXIT_ON_TIME: exit when no new coverage is found within the specified time\n"
+      "AFL_EXIT_ON_NO_NEW_EDGES=N: stop after N seconds without a new coverage edge\n"
       "AFL_EXIT_ON_SEED_ISSUES: exit on any kind of seed issues\n"
       "AFL_EXPAND_HAVOC_NOW: immediately enable expand havoc mode (default: after 60\n"
       "                      minutes and a cycle without finds)\n"
@@ -832,10 +855,10 @@ void afl_parse_commandline(afl_state_t *afl, int argc, char **argv) {
   afl->argv_cpy = argv_dup;
   afl->argc_cpy = argc;
 
-  // still available: HjJkqv
+  // still available: Hjkqv
   while ((opt = getopt(
               argc, argv,
-              "+a:Ab:B:c:CdDe:E:f:F:g:G:hi:I:K:l:L::m:M:nNo:Op:P:Qr:s:S:t:T:"
+              "+a:Ab:B:c:CdDe:E:f:F:g:G:hi:I:J::K:l:L::m:M:nNo:Op:P:Qr:s:S:t:T:"
               "uUV:w:WXx:YzZ")) > 0) {
 
     switch (opt) {
@@ -919,6 +942,63 @@ void afl_parse_commandline(afl_state_t *afl, int argc, char **argv) {
         }
 
         break;
+
+      case 'J': {                                     /* state fuzzing mode */
+
+        if (afl->state_mode) { FATAL("Multiple -J options not supported"); }
+
+        if (!optarg || !*optarg) {
+
+          afl->state_mode = STATE_MODE_DEFAULT;
+
+        } else {
+
+          char *c = optarg;
+          while (*c) {
+
+            switch (*c) {
+
+              case 'd':
+              case 'D':
+                afl->state_mode |= STATE_MODE_DEEP;
+                break;
+              case 'c':
+              case 'C':
+                afl->state_mode |= STATE_MODE_CONTRACT;
+                break;
+              case 'b':
+              case 'B':
+                afl->state_mode |= STATE_MODE_BENCH;
+                break;
+              case 'm':
+              case 'M':
+                afl->state_mode |= STATE_MODE_HIWATER;
+                break;
+              case 'w':
+              case 'W':
+  #ifdef AFL_TARGET_WATCHDOG
+                afl->state_mode |= STATE_MODE_WATCHDOG;
+  #else
+                WARNF(
+                    "-J%c ignored, AFL_TARGET_WATCHDOG is not compiled in "
+                    "(see include/config.h)",
+                    *c);
+  #endif
+                break;
+              default:
+                FATAL("Unknown option value '%c' in -J %s", *c, optarg);
+
+            }
+
+            ++c;
+
+          }
+
+        }
+
+        break;
+
+      }
 
       case 'Z':
         afl->old_seed_selection = 1;
@@ -2011,6 +2091,8 @@ void afl_check_environment(afl_state_t *afl) {
 
   if (afl->shm.cmplog_mode) { OKF("CmpLog level: %u", afl->cmplog_lvl); }
 
+  if (afl->afl_env.afl_time_accounting) { afl->time_accounting = 1; }
+
   if (afl->value_profile_mode) {
 
     afl->shm.vp_mode = 1;
@@ -2064,6 +2146,32 @@ void afl_check_environment(afl_state_t *afl) {
 
     u64 exit_on_time = atoi(afl->afl_env.afl_exit_on_time);
     afl->exit_on_time = (u64)exit_on_time * 1000;
+
+  }
+
+  const char *edge_idle = get_afl_env("AFL_EXIT_ON_NO_NEW_EDGES");
+  if (edge_idle) {
+
+    char *end;
+    errno = 0;
+    u64 seconds = strtoull(edge_idle, &end, 10);
+    if (*edge_idle < '0' || *edge_idle > '9' || *end || errno == ERANGE ||
+        seconds > UINT64_MAX / 1000) {
+
+      FATAL(
+          "Invalid AFL_EXIT_ON_NO_NEW_EDGES value '%s': expected a "
+          "non-negative whole number of seconds",
+          edge_idle);
+
+    }
+
+    if (seconds && afl->non_instrumented_mode) {
+
+      FATAL("AFL_EXIT_ON_NO_NEW_EDGES requires coverage instrumentation");
+
+    }
+
+    afl->edge_idle_timeout_ms = seconds * 1000;
 
   }
 
@@ -2126,22 +2234,7 @@ void afl_check_environment(afl_state_t *afl) {
 
   }
 
-  if (afl->afl_env.afl_crash_exitcode) {
-
-    long exitcode = strtol(afl->afl_env.afl_crash_exitcode, NULL, 10);
-    if ((!exitcode && (errno == EINVAL || errno == ERANGE)) ||
-        exitcode < -127 || exitcode > 128) {
-
-      FATAL("Invalid crash exitcode, expected -127 to 128, but got %s",
-            afl->afl_env.afl_crash_exitcode);
-
-    }
-
-    afl->fsrv.uses_crash_exitcode = true;
-    // WEXITSTATUS is 8 bit unsigned
-    afl->fsrv.crash_exitcode = (u8)exitcode;
-
-  }
+  configure_afl_crash_exitcode(&afl->fsrv, afl->afl_env.afl_crash_exitcode);
 
   if (afl->non_instrumented_mode == 2 && afl->no_forkserver) {
 
@@ -2594,8 +2687,19 @@ void afl_setup_environment(afl_state_t *afl) {
 
     }
 
-    if ((!target_hash || prev_target_hash != target_hash) &&
-        !afl->afl_env.afl_force_fastresume) {
+    if (afl->state_mode) {
+
+      u8 fn[PATH_MAX];
+      snprintf(fn, PATH_MAX, "%s/fastresume.bin", afl->out_dir);
+      unlink(fn);
+
+      ACTF(
+          "State fuzzing mode needs to recalibrate the queue, no FAST RESUME.");
+      if (unlikely(afl->fsrv.use_ijon)) { clear_saved_ijon_state(); }
+
+    } else if ((!target_hash || prev_target_hash != target_hash) &&
+
+               !afl->afl_env.afl_force_fastresume) {
 
       ACTF(
           "Target binary is different, cannot perform FAST RESUME! You can set "
@@ -2667,7 +2771,7 @@ void afl_setup_environment(afl_state_t *afl) {
 
   pivot_inputs(afl);
 
-  if (!afl->timeout_given) { find_timeout(afl); }  // only for resumes!
+  if (afl->timeout_given != 1) { find_timeout(afl); }  // only for resumes!
 
   if (afl->afl_env.afl_tmpdir && !afl->in_place_resume) {
 
@@ -2859,6 +2963,23 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
 
   afl->argv = use_argv;
 
+  #ifdef AFL_TARGET_WATCHDOG
+  if ((afl->state_mode & STATE_MODE_WATCHDOG) &&
+      !afl->afl_env.afl_watchdog_ms) {
+
+    u32 base = MAX(afl->fsrv.exec_tmout, afl->hang_tmout);
+    u32 ms = MAX((u32)1000, base * 2);
+    u8 *val = alloc_printf("%u", ms);
+    setenv("AFL_WATCHDOG_MS", (char *)val, 1);
+    ck_free(val);
+    OKF("Target watchdog set to %u ms", ms);
+
+  }
+
+  #else
+  afl->state_mode &= ~STATE_MODE_WATCHDOG;
+  #endif
+
   afl->fsrv.trace_bits =
       afl_shm_init(&afl->shm, afl->fsrv.map_size, afl->non_instrumented_mode,
                    afl->perm, afl->chown_needed ? afl->fsrv.gid : -1);
@@ -2945,6 +3066,7 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
 
     configure_ijon_runtime(afl);
 
+    // map_size still includes the IJON set/inc area, see afl-ijon-min.h
     OKF("IJON map: coverage bytes %u, ijon map bytes %u, ijon max size %u",
         (u32)(afl->fsrv.map_size - MAP_SIZE_IJON_MAP), (u32)MAP_SIZE_IJON_MAP,
         (u32)MAP_SIZE_IJON_BYTES);
@@ -3246,6 +3368,56 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
 
 }
 
+static void measure_resume_child_init(afl_state_t *afl) {
+
+  if (!afl->fsrv.persistent_mode || afl->fsrv.child_init_tmout ||
+      afl->timeout_given == 1 || afl->afl_env.afl_no_startup_calibration) {
+
+    return;
+
+  }
+
+  for (u32 i = 0; i < afl->queued_items; ++i) {
+
+    struct queue_entry *q = afl->queue_buf[i];
+    if (q->disabled) { continue; }
+
+    u8 *mem = queue_testcase_get(afl, q);
+    u8  saved_keep_original = afl->afl_env.afl_post_process_keep_original;
+    afl->afl_env.afl_post_process_keep_original = 1;
+
+    u32 cap = afl->exec_tmout_ceil ? afl->exec_tmout_ceil : EXEC_TIMEOUT;
+    u32 cold_tmout = MAX(afl->fsrv.exec_tmout, cap);
+    (void)write_to_testcase(afl, (void **)&mem, q->len, 1);
+    u64 cold_start_us = get_cur_time_us();
+    u8  fault = fuzz_run_target(afl, &afl->fsrv, cold_tmout);
+    u64 cold_us = get_cur_time_us() - cold_start_us;
+
+    if (fault == FSRV_RUN_OK && afl->fsrv.child_pid > 0 && !afl->stop_soon) {
+
+      (void)write_to_testcase(afl, (void **)&mem, q->len, 1);
+      u64 warm_start_us = get_cur_time_us();
+      fault = fuzz_run_target(afl, &afl->fsrv, afl->fsrv.exec_tmout);
+      u64 warm_us = get_cur_time_us() - warm_start_us;
+
+      if (fault == FSRV_RUN_OK && cold_us > warm_us) {
+
+        u64 init_ms = (cold_us - warm_us + 999) / 1000;
+        afl->fsrv.child_init_tmout =
+            MIN(cold_tmout,
+                MAX(init_ms + CAL_TMOUT_ADD, init_ms * CAL_TMOUT_PERC / 100));
+
+      }
+
+    }
+
+    afl->afl_env.afl_post_process_keep_original = saved_keep_original;
+    break;
+
+  }
+
+}
+
 void afl_load_seeds(afl_state_t *afl) {
 
   if (unlikely(afl->fast_resume)) {
@@ -3287,6 +3459,9 @@ void afl_load_seeds(afl_state_t *afl) {
         afl->fsrv.map_size = saved_ijon_state.map_size;
         afl->fsrv.real_map_size = saved_ijon_state.real_map_size;
         afl->ijon_bits = (u64 *)(afl->fsrv.trace_bits + afl->fsrv.map_size);
+        afl->ijon_cov_bytes = afl->fsrv.real_map_size > MAP_SIZE_IJON_MAP
+                                  ? afl->fsrv.real_map_size - MAP_SIZE_IJON_MAP
+                                  : 0;
 
         if (afl->ijon_shared_access) {
 
@@ -3329,6 +3504,8 @@ void afl_load_seeds(afl_state_t *afl) {
     u32                 q_len = o_end - o_start;
     struct queue_entry *q;
 
+    afl->max_depth = 0;
+
     for (u32 i = 0; i < afl->queued_items; i++) {
 
       q = afl->queue_buf[i];
@@ -3350,6 +3527,8 @@ void afl_load_seeds(afl_state_t *afl) {
       afl->total_bitmap_size += q->bitmap_size;
       ++afl->total_bitmap_entries;
       update_bitmap_score(afl, q, false);
+
+      if (q->depth > afl->max_depth) { afl->max_depth = q->depth; }
 
       if (q->was_fuzzed) { --afl->pending_not_fuzzed; }
 
@@ -3506,7 +3685,11 @@ void afl_load_seeds(afl_state_t *afl) {
 
     }
 
+    measure_resume_child_init(afl);
+
   } else {
+
+    state_alloc(afl);
 
     // after we have the correct bitmap size we can read the bitmap -B option
     // and set the virgin maps
@@ -3530,11 +3713,37 @@ void afl_load_seeds(afl_state_t *afl) {
     } else {
 
       ACTF("Skipping initial seed calibration due option override!");
+
+      /* Some modes start the forkserver during calibration rather than map
+         size detection. Skipping calibration must not skip that setup. */
+
+      if (!afl->fsrv.fsrv_pid) {
+
+        u8 vp_env_armed = vp_env_arm(afl);
+        afl_fsrv_start(&afl->fsrv, afl->argv, &afl->stop_soon,
+                       afl->afl_env.afl_debug_child);
+        if (vp_env_armed) { vp_env_disarm(); }
+
+      }
+
+      if (afl->fsrv.support_shmem_fuzz && !afl->fsrv.use_shmem_fuzz) {
+
+        afl_shm_deinit(afl->shm_fuzz);
+        ck_free(afl->shm_fuzz);
+        afl->shm_fuzz = NULL;
+        afl->fsrv.support_shmem_fuzz = 0;
+        afl->fsrv.shmem_fuzz = NULL;
+
+      }
+
       usleep(1000);
 
     }
 
   }
+
+  state_alloc(afl);
+  state_startup_checks(afl);
 
   if (afl->afl_env.afl_sha1_filenames) {
 
@@ -3564,7 +3773,7 @@ void afl_load_seeds(afl_state_t *afl) {
   if (unlikely(afl->old_seed_selection))
     afl->seek_to = find_start_position(afl);
 
-  afl->start_time = get_cur_time();
+  state_start_clock(afl);
   afl->last_tmout_probe = afl->start_time;
   if (afl->value_profile_mode == 1) {
 
@@ -3613,15 +3822,15 @@ void afl_load_seeds(afl_state_t *afl) {
   #endif
 
   // real start time, we reset, so this works correctly with -V
-  afl->start_time = get_cur_time();
+  state_start_clock(afl);
 
 }
 
 void stop_fuzzing(afl_state_t *afl) {
 
   afl->force_ui_update = 1;  // ensure the screen is reprinted
-  afl->stop_soon = 1;        // ensure everything is written
-  show_stats(afl);           // print the screen one last time
+  if (!afl->stop_soon) { afl->stop_soon = 1; }
+  show_stats(afl);  // print the screen one last time
   write_bitmap(afl);
   save_auto(afl);
 
@@ -3663,6 +3872,13 @@ void stop_fuzzing(afl_state_t *afl) {
 
     SAYF(CURSOR_SHOW cLRD "\n\n+++ Testing aborted %s +++\n" cRST,
          afl->stop_soon == 2 ? "programmatically" : "by user");
+
+  }
+
+  if (afl->stopped_on_edge_timeout) {
+
+    SAYF(cYEL "[!] " cRST "No new coverage edge for %llu s\n",
+         afl->edge_idle_timeout_ms / 1000);
 
   }
 

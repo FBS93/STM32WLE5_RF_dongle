@@ -627,8 +627,8 @@ void get_binary_hash_local(cmin_file_t *f, int dirfd) {
 
   if (st.st_size >= UINT32_MAX) {
 
-    WARNF("File '%s/%s' is too large (%ld bytes), skipping.", f->dir, f->name,
-          st.st_size);
+    WARNF("File '%s/%s' is too large (%lu bytes), skipping.", f->dir, f->name,
+          (unsigned long)st.st_size);
     close(fd);
     f->size = 0;
     memset(f->sha1, 0, SHA1_SIZE);
@@ -1098,6 +1098,7 @@ static char **prepare_fsrv(afl_forkserver_t *fsrv, sharedmem_t *shm,
 
   // Init fsrv
   afl_fsrv_init(fsrv);
+  configure_afl_crash_exitcode(fsrv, getenv("AFL_CRASH_EXITCODE"));
   set_sanitizer_defaults();
 
   /* Set binary-only mode flags before afl_fsrv_setup_preload() so the
@@ -1176,7 +1177,7 @@ static char **prepare_fsrv(afl_forkserver_t *fsrv, sharedmem_t *shm,
 
   if (stdin_file) {
 
-    fsrv->out_file = strdup(stdin_file);
+    fsrv->out_file = ck_strdup((u8 *)stdin_file);
     fsrv->use_stdin = 0;
 
   } else {
@@ -2810,7 +2811,8 @@ static void usage(u8 *argv0, int status) {
         "The exit status is 0 on success and 1 on any error, including a run\n"
         "in which no input matched the requested crash/timeout policy.\n\n"
 
-        "afl-merge honors 'AFL_MAP_SIZE' and 'AFL_SHA1_FILENAMES'.\n\n"
+        "afl-merge honors 'AFL_MAP_SIZE', 'AFL_SHA1_FILENAMES' and "
+        "'AFL_CRASH_EXITCODE'.\n\n"
 
         "For additional help, consult %s/README.md.\n\n",
 
@@ -2861,8 +2863,8 @@ static void usage(u8 *argv0, int status) {
       "The exit status is 0 on success and 1 on any error, including a run in\n"
       "which no input matched the requested crash/timeout policy.\n\n"
 
-      "afl-cmin honors the 'AFL_MAP_SIZE' and 'AFL_SHA1_FILENAMES' "
-      "environment variables.\n\n"
+      "afl-cmin honors 'AFL_MAP_SIZE', 'AFL_SHA1_FILENAMES' and "
+      "'AFL_CRASH_EXITCODE'.\n\n"
 
       "For additional help, consult %s/README.md.\n\n",
 
@@ -3002,11 +3004,16 @@ static void *collect_worker(void *arg) {
         u8 is_dir = 0;
         u8 is_reg = 0;
 
+        /* Not every system has d_type in struct dirent (QNX does not);
+           without it, always ask stat(). */
+#if defined(DT_DIR) && defined(DT_REG)
         if (entry->d_type == DT_DIR)
           is_dir = 1;
         else if (entry->d_type == DT_REG)
           is_reg = 1;
-        else if (entry->d_type == DT_UNKNOWN || entry->d_type == DT_LNK) {
+        else if (entry->d_type == DT_UNKNOWN || entry->d_type == DT_LNK)
+#endif
+        {
 
           /* Follow symlinks like afl-cmin.py does, cycles are caught by
              dir_already_seen() */

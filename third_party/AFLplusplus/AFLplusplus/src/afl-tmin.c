@@ -297,7 +297,7 @@ static void at_exit_handler(void) {
   }
 
   afl_fsrv_killall();
-  if (remove_out_file) unlink(out_file);
+  if (remove_out_file && out_file) unlink(out_file);
 
   if (afl) {
 
@@ -1482,22 +1482,7 @@ int main(int argc, char **argv_orig, char **envp) {
   configure_afl_kill_signals(
       fsrv, NULL, NULL, (fsrv->qemu_mode || unicorn_mode) ? SIGKILL : SIGTERM);
 
-  if (getenv("AFL_CRASH_EXITCODE")) {
-
-    long exitcode = strtol(getenv("AFL_CRASH_EXITCODE"), NULL, 10);
-    if ((!exitcode && (errno == EINVAL || errno == ERANGE)) ||
-        exitcode < -127 || exitcode > 128) {
-
-      FATAL("Invalid crash exitcode, expected -127 to 128, but got %s",
-            getenv("AFL_CRASH_EXITCODE"));
-
-    }
-
-    fsrv->uses_crash_exitcode = true;
-    // WEXITSTATUS is 8 bit unsigned
-    fsrv->crash_exitcode = (u8)exitcode;
-
-  }
+  configure_afl_crash_exitcode(fsrv, getenv("AFL_CRASH_EXITCODE"));
 
   shm_fuzz = ck_alloc(sizeof(sharedmem_t));
 
@@ -1613,9 +1598,13 @@ int main(int argc, char **argv_orig, char **envp) {
 
   ACTF("Writing output to '%s'...", output_file);
 
-  unlink(out_file);
-  if (out_file) { ck_free(out_file); }
-  out_file = NULL;
+  if (out_file) {
+
+    unlink(out_file);
+    ck_free(out_file);
+    out_file = NULL;
+
+  }
 
   close(write_to_file(output_file, in_data, in_len));
 

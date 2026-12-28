@@ -86,7 +86,27 @@ fsrv_run_result_t __attribute__((hot)) fuzz_run_target(afl_state_t      *afl,
 
   */
 
+  /* Account for initialization only when starting a new persistent child. */
+  if (unlikely(fsrv->persistent_mode && fsrv->child_pid <= 0 &&
+               fsrv->child_init_tmout)) {
+
+    u32 cap = afl->exec_tmout_ceil ? afl->exec_tmout_ceil : EXEC_TIMEOUT;
+    timeout = MAX(timeout, MIN((u64)timeout + fsrv->child_init_tmout, cap));
+
+  }
+
+  u64 exec_start_us = 0;
+
+  if (unlikely(afl->time_accounting)) { exec_start_us = get_cur_time_us(); }
+
   fsrv_run_result_t res = afl_fsrv_run_target(fsrv, timeout, &afl->stop_soon);
+
+  if (unlikely(afl->time_accounting)) {
+
+    afl->target_exec_us += get_cur_time_us() - exec_start_us;
+    ++afl->target_exec_cnt;
+
+  }
 
 #ifdef __AFL_CODE_COVERAGE
   if (unlikely(!fsrv->persistent_trace_bits)) {
@@ -379,9 +399,10 @@ u8 calibrate_case(afl_state_t *afl, struct queue_entry *q, u8 *use_mem,
 
   u8 fault = 0, new_bits = 0, var_detected = 0, new_var = 0, hnb = 0,
      first_run = (q->exec_cksum == 0);
-  u64 start_us, stop_us, diff_us;
+  u64 start_us, stop_us, diff_us, child_us = 0;
   s32 old_sc = afl->stage_cur, old_sm = afl->stage_max;
   u32 use_tmout = afl->fsrv.exec_tmout;
+  u32 child_tmout = use_tmout;
   u8 *old_sn = afl->stage_name;
 
   u64 calibration_start_us = get_cur_time_us();
@@ -471,6 +492,17 @@ u8 calibrate_case(afl_state_t *afl, struct queue_entry *q, u8 *use_mem,
 
   */
 
+  /* After a run of a -J helper trace_bits belongs to a different input, so it
+     can not be used as the first trace. */
+
+  if (unlikely(afl->trace_foreign)) {
+
+    afl->trace_foreign = 0;
+    q->exec_cksum = 0;
+    first_run = 1;
+
+  }
+
   if (q->exec_cksum) {
 
     memcpy(afl->first_trace, afl->fsrv.trace_bits, afl->fsrv.map_size);
@@ -493,7 +525,40 @@ u8 calibrate_case(afl_state_t *afl, struct queue_entry *q, u8 *use_mem,
 
     (void)write_to_testcase(afl, (void **)&use_mem, q->len, 1);
 
-    fault = fuzz_run_target(afl, &afl->fsrv, use_tmout);
+    u8 measure_startup = afl->fsrv.persistent_mode &&
+                         !afl->fsrv.child_init_tmout && afl->timeout_given != 1;
+    u8  new_child = afl->fsrv.child_pid <= 0;
+    u64 exec_start_us = measure_startup ? get_cur_time_us() : 0;
+
+    u32 run_tmout = use_tmout;
+    if (measure_startup && new_child && afl->resuming_fuzz) {
+
+      u32 cap = afl->exec_tmout_ceil ? afl->exec_tmout_ceil : EXEC_TIMEOUT;
+      run_tmout = MAX(run_tmout, cap);
+
+    }
+
+    if (measure_startup && new_child) { child_tmout = run_tmout; }
+    fault = fuzz_run_target(afl, &afl->fsrv, run_tmout);
+
+    if (unlikely(measure_startup && fault == FSRV_RUN_OK)) {
+
+      u64 exec_us = get_cur_time_us() - exec_start_us;
+      if (new_child) {
+
+        child_us = exec_us;
+
+      } else if (child_us > exec_us) {
+
+        /* Compare the same seed in a new child and a resumed iteration. */
+        u64 init_ms = (child_us - exec_us + 999) / 1000;
+        afl->fsrv.child_init_tmout =
+            MIN(child_tmout,
+                MAX(init_ms + CAL_TMOUT_ADD, init_ms * CAL_TMOUT_PERC / 100));
+
+      }
+
+    }
 
     // update the time spend in calibration after each execution, as those may
     // be slow
@@ -515,6 +580,8 @@ u8 calibrate_case(afl_state_t *afl, struct queue_entry *q, u8 *use_mem,
 #ifdef INTROSPECTION
     if (unlikely(!q->bitsmap_size)) { q->bitsmap_size = afl->bitsmap_size; }
 #endif
+
+    if (unlikely(afl->hw_bits)) { hw_absorb(afl); }
 
     classify_counts(&afl->fsrv);
     cksum = hash64(afl->fsrv.trace_bits, afl->fsrv.map_size, HASH_CONST);
@@ -624,6 +691,9 @@ u8 calibrate_case(afl_state_t *afl, struct queue_entry *q, u8 *use_mem,
 
   afl->total_bitmap_size += q->bitmap_size;
   ++afl->total_bitmap_entries;
+
+  run_afl_custom_describe_state(afl, q, use_mem, q->len);
+  if (unlikely(afl->state_mode)) { state_calibration_stats(afl, q); }
 
   update_bitmap_score(afl, q, true);
 
@@ -948,7 +1018,8 @@ void sync_fuzzers(afl_state_t *afl) {
     max_start_id = sp->have_max ? sp->max_start_id : 0;
 
     // It could be that the target syncing instance was restarted, check!
-    time_t      last_mtime = (time_t)(get_cur_time() / 1000);
+    time_t last_mtime = sp->last_sync;
+    sp->last_sync = (time_t)(get_cur_time() / 1000);
     char        id0[PATH_MAX];
     struct stat st;
 

@@ -579,6 +579,38 @@ u8 fuzz_one(afl_state_t *afl) {
 
     if (unlikely(afl->stop_soon) || res != afl->crash_mode) {
 
+      if (unlikely(!afl->stop_soon && !afl->queue_cur->disabled &&
+                   afl->queue_cur->cal_failed >= CAL_CHANCES)) {
+
+        afl->queue_cur->disabled = 1;
+        afl->queue_cur->perf_score = 0;
+        ++afl->disabled_items;
+        if (likely(afl->active_items)) { --afl->active_items; }
+
+        if (afl->queue_cur->favored) {
+
+          afl->queue_cur->favored = 0;
+          if (afl->queued_favored) { --afl->queued_favored; }
+          if (!afl->queue_cur->was_fuzzed && afl->pending_favored) {
+
+            --afl->pending_favored;
+
+          }
+
+        }
+
+        if (likely(!afl->queue_cur->was_fuzzed)) {
+
+          afl->queue_cur->was_fuzzed = 1;
+          if (likely(afl->pending_not_fuzzed)) { --afl->pending_not_fuzzed; }
+
+        }
+
+        afl->smallest_favored = -1;
+        afl->reinit_table = 1;
+
+      }
+
       ++afl->cur_skipped_items;
       goto abandon_entry;
 
@@ -599,6 +631,14 @@ u8 fuzz_one(afl_state_t *afl) {
 
     u8 res = trim_case(afl, afl->queue_cur, in_buf);
     orig_in = in_buf = queue_testcase_get(afl, afl->queue_cur);
+
+    run_afl_custom_describe_state(afl, afl->queue_cur, in_buf,
+                                  afl->queue_cur->len);
+    if (unlikely(afl->state_mode)) {
+
+      state_update_shelf_cell(afl, afl->queue_cur);
+
+    }
 
     if (unlikely(res == FSRV_RUN_ERROR)) {
 
@@ -3002,13 +3042,15 @@ havoc_stage:
 
           /* Switch bytes. */
 
-          u32 to_end, switch_to, switch_len, switch_from;
+          u32 to_end, switch_to, switch_len, switch_from, switch_tries = 0;
           switch_from = rand_below(afl, temp_len);
           do {
 
             switch_to = rand_below(afl, temp_len);
 
-          } while (unlikely(switch_from == switch_to));
+          } while (unlikely(switch_from == switch_to && ++switch_tries < 16));
+
+          if (unlikely(switch_from == switch_to)) { break; }
 
           if (switch_from < switch_to) {
 
