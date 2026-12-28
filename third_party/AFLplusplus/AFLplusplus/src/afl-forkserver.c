@@ -63,6 +63,9 @@
 
   #include <linux/futex.h>
   #include <sys/syscall.h>
+  #if !defined(__NR_futex) && defined(__NR_futex_time64)
+    #define __NR_futex __NR_futex_time64
+  #endif
   #ifdef USEMMAP
     #include <sys/mman.h>
   #else
@@ -73,6 +76,14 @@ static inline long sys_futex(void *uaddr, int op, int val,
                              const struct timespec *timeout, void *uaddr2,
                              int val3) {
 
+  #ifdef __NR_futex_time64
+  if (sizeof(timeout->tv_sec) > sizeof(long)) {
+
+    return syscall(__NR_futex_time64, uaddr, op, val, timeout, uaddr2, val3);
+
+  }
+
+  #endif
   return syscall(__NR_futex, uaddr, op, val, timeout, uaddr2, val3);
 
 }
@@ -471,6 +482,7 @@ void afl_fsrv_init(afl_forkserver_t *fsrv) {
   fsrv->no_unlink = false;
   fsrv->exec_tmout = EXEC_TIMEOUT;
   fsrv->init_tmout = EXEC_TIMEOUT * FORK_WAIT_MULT;
+  fsrv->child_init_tmout = 0;
   fsrv->mem_limit = MEM_LIMIT;
   fsrv->out_file = NULL;
   fsrv->child_kill_signal = SIGKILL;
@@ -585,6 +597,7 @@ void afl_fsrv_init_dup(afl_forkserver_t *fsrv_to, afl_forkserver_t *from) {
   // These are forkserver specific.
   fsrv_to->out_dir_fd = -1;
   fsrv_to->child_pid = -1;
+  fsrv_to->child_init_tmout = 0;
   fsrv_to->use_fauxsrv = 0;
   fsrv_to->last_run_timed_out = 0;
 
@@ -3034,7 +3047,7 @@ classify_result:
           ((fsrv->uses_asan & 2) &&
            WEXITSTATUS(fsrv->child_status) == LSAN_ERROR) ||
           // the custom crash_exitcode was returned by the target
-          (fsrv->uses_crash_exitcode &&
+          (fsrv->uses_crash_exitcode && WIFEXITED(fsrv->child_status) &&
            WEXITSTATUS(fsrv->child_status) == fsrv->crash_exitcode))) {
 
     // For a proper crash, set last_kill_signal to WTERMSIG, else set it to 0

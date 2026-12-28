@@ -3,6 +3,100 @@
   This is the list of all noteworthy changes made in every public
   release of the tool. See README.md for the general instruction manual.
 
+### Version ++5.05c (release)
+  ! new state fuzzing mode `-J` for stateful targets (protocols, databases,
+    filesystems), see docs/fuzzing_stateful_targets.md
+  ! `AFL_LLVM_AUTOSTATE=1` lets afl-clang-fast find state variables and use them
+    for the coverage, see docs/IJON.md
+  - afl-fuzz
+    - IJON: `AFL_IJON_ADMIT_PCT` limits how many inputs are saved because of
+      `IJON_SET`/`IJON_INC`, `AFL_IJON_REPLAY_INTERVAL` sets how often
+      `IJON_MAX` inputs are used, and there are new `ijon_*` entries in
+      `fuzzer_stats`
+    - new `cov_edges_found` in `fuzzer_stats`, the edges without the IJON map
+    - `AFL_TIME_ACCOUNTING` measures the time spent in the target
+    - frameshift timeout fix (fixes spurious timeouts that can occur, especially
+      with persistent loop counts of 1
+    - timeout fix for slow starting targets (until they reach the fork server)
+    - fix for AFL_NO_STARTUP_CALIBRATION (don't use it, change your setup)
+    - improve cmplog pipe, more speed (thanks to @martinus)
+    - queue entries that fail calibration three times are now disabled.
+      Previously they were never fuzzed but stayed selectable, so a stalled
+      campaign could lock up re-selecting such an entry (and flood the log
+      with "Fuzzing test case" lines).
+    - an uncalibrated queue entry (map size 0) no longer turns the seed
+      weights to NaN/0, which made the alias table pick that entry ~100x
+      more often than any healthy one
+    - resuming without fastresume.bin no longer adds one to every entry's depth
+      (thanks to @sahilphad07-sudo)
+    - fix a buffer overflow into afl_state_t when syncing from an instance with
+      a very long sync directory name (thanks to @sahilphad07-sudo)
+    - ASan/LSan/MSan detection is now per binary
+    - much faster startup for big target binaries, and `-c 0` no longer scans
+      the same binary twice (thanks to @martinus)
+    - invalid `AFL_CRASH_EXITCODE` values (e.g. `abc`, `1x`) are now rejected
+      by all tools (thanks to @raaller)
+    - 32-bit Linux with a 64-bit `time_t` (musl) and riscv now build and work
+  - afl-cc
+    - fix fork server crash with signal 11 before the first input for targets
+      that define their own `getenv()` and have more than 64k edges (regression
+      in 5.03c) (thanks to @martinus)
+    - CmpLog and value profile no longer trigger ASan false positives
+      ("unknown-crash") when reading operands next to poisoned memory (thanks
+      to @martinus)
+    - macOS: `__AFL_LOOP` is now detected by the PCGUARD and LTO passes
+      (Mach-O symbol prefix)
+    - macOS: fix writes past the shared map with IJON or the bug oracle map
+    - fix a crash with IJON in large targets with instrumented shared libraries
+      on systems that use POSIX shared memory (macOS)
+    - `AFL_LLVM_MAP_ADDR` works again for targets with more than two million
+      edges
+    - macOS: fix clang crashing with "pointer being freed was not allocated"
+      when`AFL_LLVM_DICT2FILE` is set
+    - FreeBSD: fix occasional fork server hangs in waitpid() after hours of
+      fuzzing (thanks to @fabiankeil)
+    - parallel builds (`make -j`) no longer fail for the LLVM mode and the
+      afl-cc man page (thanks to @maflcko)
+    - a plain `-fcf-protection` (part of the default hardened CFLAGS on
+      Fedora/RHEL) was mistaken for `AFL_USE_CFISAN` and injected `-flto`,
+      which silently disabled PCGUARD instrumentation for the target
+  - afl-cmin
+    - `afl-cmin` and `afl-merge` now honor `AFL_CRASH_EXITCODE` when
+      selecting crashing inputs (thanks to @raaller)
+    - `afl-cmin.awk` now works with uutils coreutils (default in newer Ubuntu)
+  - afl-addseeds now handles paths with spaces and special characters (thanks
+      to @sahilphad07-sudo)
+  - afl-system-config/afl-persistent-config updated for more performance
+  - frida_mode:
+    - bump to 17.24.3
+    - iOS: prefetch uses anonymous shared memory, System V shm killed the
+      target with SIGSYS (thanks to @retX0)
+    - Darwin: CmpLog checks the live page protection of operands, fixes
+      SIGBUS on guard pages and unmapped shared cache holes (thanks to @retX0)
+    - a child killed on a timeout no longer leaves a torn prefetch backpatch
+      entry that ended the session with "Incomplete backpatch entry" (thanks to
+      @retX0)
+    - prefetch caches the executable ranges (cost seconds per fork on iOS),
+      children list them again instead of trusting the fork server's copy
+      (thanks to @retX0)
+    - `AFL_FRIDA_INST_UNSTABLE_COVERAGE_FILE` waits for fuzzer_stats instead of
+      failing or crashing when it starts before afl-fuzz wrote it (thanks to
+      @qiyuhuating)
+  - qemu_mode
+    - qemuafl: fix CompCov for ARM `add`/`orrs` (thanks to @celi0n)
+    - qasan: fix build with libcs where `FILE` is an opaque type (thanks to
+      @qiyuhuating)
+  - custom mutators
+    - new optional functions `afl_custom_describe_state()` and
+      `afl_custom_describe_state_ops()` to report the operations in an input
+    - added `custom_mutators/state_records` for stateful targets
+    - grammar_mutator: fixes
+    - gramatron: lots of fixes (thanks to @renatahodovan)
+    - added `custom_mutators/compiler_fuzzer`: the afl-compiler-fuzzer
+      source-level mutations (and its comby-decomposer mode) as custom
+      mutators, for fuzzing compilers with C-like input languages
+
+
 ### Version ++5.03c (release)
   ! Value Profile implementation for AFL++ by Khaled Yakdan (@kyakdan) that
     is much more efficient and intelligent than the libfuzzer implementation.
@@ -147,7 +241,7 @@
 ### Version ++5.01c (release)
   - MacOS persistent mode now uses futex mode now too which increases speed
     and reduces system call overhead (opt out with AFL_FAST_CHILD_SYNC) - this
-    requires a MacOS from 2024 onwards.
+    requires a MacOS from 2024 onwards (Sonoma 14.4+).
   - afl-fuzz
     - new adaptive MOpt! Much better than the outdated one we still had.
       How good it is still needs to be seen but initially it seems to be
